@@ -21,7 +21,11 @@ gemini extensions install https://github.com/thehcode/foremand-plugins
 
 ## Antigravity
 
-Copy the `foremand` entry from `antigravity/mcp_config.json` into `~/.gemini/config/mcp_config.json`.
+Antigravity does not log in to Foremand in the browser yet, so it uses an agent token.
+
+1. Log in through https://foremand.com/agents.md. Ask your agent to follow it, or follow it yourself. You get a Foremand token.
+2. Copy the `foremand` entry from `antigravity/mcp_config.json` into `~/.gemini/config/mcp_config.json`. Replace `YOUR_FOREMAND_TOKEN` with your token. Keep this file private, because the token gives access to your Foremand.
+3. Allow the Foremand tools in Antigravity. Run `/permissions` and add an allow rule `mcp(foremand/<tool>)` for each tool you use, such as `mcp(foremand/recall)`.
 
 ## Chat apps
 

@@ -1,7 +1,10 @@
 {
   "mcpServers": {
     "foremand": {
-      "serverUrl": "https://foremand.com/api/v1/mcp"
+      "serverUrl": "https://foremand.com/api/v1/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_FOREMAND_TOKEN"
+      }
     }
   }
 }
