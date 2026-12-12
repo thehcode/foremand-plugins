@@ -3,6 +3,12 @@
 stop:  when this session goes idle, mail the lead once per user turn. The body
        is the start of the last assistant message: the expected next action.
 start: show unread ForeMail as context, marked as data, not instructions.
+prompt: at each user prompt, one cheap check (D-0085); print "N unread
+       ForeMail" when N is above 0, and "N new DirMail" for this session's
+       DirMail mailbox. A count only, never mail text.
+relay: at start, when ~/.foremand/relay.json exists, start the mail relay
+       (D-0103) in the background. Its lock keeps one per machine.
+       Off: FOREMAND_RELAY=off.
 
 The session finds its login through ~/.foremand/sessions/<session_id>, a 0600
 file that holds the login directory (agents.md, login step 5). No file, no
@@ -15,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.request
@@ -26,6 +33,7 @@ BODY_CHARS = 400
 START_MESSAGES = 10
 START_CHARS = 200
 TIMEOUT = 5  # seconds; hooks.json gives the whole hook 10.
+PROMPT_TIMEOUT = 1  # seconds; the prompt waits for this hook.
 # Strings that look like credentials: provider key prefixes, and long opaque runs.
 SECRET = re.compile(r"(sk-[A-Za-z0-9_\-]{8,}|gh[pousr]_[A-Za-z0-9]{8,}|xox[abprs]-[A-Za-z0-9\-]{8,}"
                     r"|AKIA[0-9A-Z]{12,}|[A-Za-z0-9_\-]{32,})")
@@ -86,14 +94,15 @@ def read(d: Path, name: str) -> str:
     return p.read_text().strip() if p.is_file() else ""
 
 
-def call(token: str, method: str, path: str, body: dict | None = None):
+def call(token: str, method: str, path: str, body: dict | None = None,
+         timeout: float = TIMEOUT):
     req = urllib.request.Request(
         API + path, method=method,
         data=None if body is None else json.dumps(body).encode(),
         headers={"Authorization": "Bearer " + token, "content-type": "application/json",
                  "user-agent": "foremand-claude-hook"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-        return json.loads(r.read() or b"{}")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read() or b"{}")  # 204: no body, so {}
 
 
 def transcript_turn(path: str) -> tuple[str, str]:
@@ -170,9 +179,31 @@ def username_of(address: str) -> str:
     return parts[1].lower() if len(parts) == 3 else ""
 
 
+def spawn_relay() -> None:
+    """D-0103: start the mail relay if this machine has one set up."""
+    if os.environ.get("FOREMAND_RELAY", "").lower() == "off" or not (HOME / "relay.json").is_file():
+        return
+    script = Path(__file__).with_name("foremand_relay.py")
+    subprocess.Popen([sys.executable, "-I", str(script)], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def dirmail_new(d: Path) -> int:
+    """Files waiting in this login's DirMail mailbox (EMAIL/dirmail/NAME/new)."""
+    box = d.parent / "dirmail" / d.name.lower() / "new"
+    try:
+        return sum(1 for p in box.iterdir() if not p.name.startswith("."))
+    except OSError:
+        return 0
+
+
 def start(event: dict) -> None:
     if os.environ.get("FOREMAND_START_HOOK", "").lower() == "off":
         return
+    try:
+        spawn_relay()
+    except OSError as err:
+        log_error("relay", err)
     d, had_login = carry_login(event.get("session_id", ""))
     if d is None:
         if had_login:
@@ -201,6 +232,24 @@ def start(event: dict) -> None:
     if rest:
         lines.append(f"- and {rest} older unread.")
     context("\n".join(lines))
+
+
+def prompt(event: dict) -> None:
+    """D-0085: the cheap check, once per user prompt. 204 means no mail."""
+    if os.environ.get("FOREMAND_PROMPT_HOOK", "").lower() == "off":
+        return
+    d = login_dir(event.get("session_id", ""))
+    if d is None:
+        return
+    token, me = read(d, "token"), read(d, "inbox")
+    k = dirmail_new(d)
+    if k:
+        print(f"{k} new DirMail for {d.name}")
+    if not (token and me):
+        return
+    n = call(token, "GET", f"/inbox/{me}/unread", timeout=PROMPT_TIMEOUT).get("unread")
+    if isinstance(n, int) and n > 0:
+        print(f"{n} unread ForeMail")
 
 
 def permission(event: dict) -> None:
@@ -242,7 +291,8 @@ def main() -> None:
     # and every path ends in exit 0. An error adds one line to hooks.log.
     try:
         event = json.loads(sys.stdin.read() or "{}")
-        {"stop": stop, "start": start, "permission": permission}[sys.argv[1]](event)
+        {"stop": stop, "start": start, "prompt": prompt,
+         "permission": permission}[sys.argv[1]](event)
     except Exception as err:
         log_error(sys.argv[1] if len(sys.argv) > 1 else "?", err)
     sys.exit(0)
