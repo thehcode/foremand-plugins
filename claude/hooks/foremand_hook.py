@@ -3,6 +3,8 @@
 stop:  when this session goes idle, mail the lead once per user turn. The body
        is the start of the last assistant message: the expected next action.
 start: show unread ForeMail as context, marked as data, not instructions.
+       A login with no inbox instead makes one GET /auth/me, so the
+       X-Foremand-Runtime header states its runtime (D-0139 addendum 2).
 prompt: at each user prompt, one cheap check (D-0085); print "N unread
        ForeMail" when N is above 0, and "N new DirMail" for this session's
        DirMail mailbox. A count only, never mail text.
@@ -11,7 +13,7 @@ relay: at start, when ~/.foremand/relay.json exists, start the mail relay
        Off: FOREMAND_RELAY=off.
 
 The session finds its login through ~/.foremand/sessions/<session_id>, a 0600
-file that holds the login directory (agents.md, login step 5). No file, no
+file that holds the login directory (agents.md, login step 3). No file, no
 token, or the off switch: the hook does nothing. It never prints the token and
 never fails the session: every error ends in a silent exit 0.
 """
@@ -71,7 +73,7 @@ def write_pointer(name: str, d: Path) -> None:
 
 def carry_login(session_id: str) -> tuple[Path | None, bool]:
     """(login dir, was there a login to carry). /clear gives the same Claude
-    Code process a new session id. Login step 5 also writes a pointer under
+    Code process a new session id. Login step 3 also writes a pointer under
     the process id (pid-CLAUDE_PID), so the new id can take it over (D-0029 B.1)."""
     d = login_dir(session_id)
     if d is not None:
@@ -94,13 +96,25 @@ def read(d: Path, name: str) -> str:
     return p.read_text().strip() if p.is_file() else ""
 
 
+def runtime() -> str | None:
+    """D-0139 addendum 2: the program this hook runs in, for the board's
+    runtime. None when the hook cannot tell: then it sends no header."""
+    if os.environ.get("CODEX_THREAD_ID"):
+        return "codex"
+    if os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CLAUDECODE"):
+        return "claude-code"
+    return None
+
+
 def call(token: str, method: str, path: str, body: dict | None = None,
          timeout: float = TIMEOUT):
+    headers = {"Authorization": "Bearer " + token, "content-type": "application/json",
+               "user-agent": "foremand-claude-hook"}
+    if runtime():
+        headers["X-Foremand-Runtime"] = runtime()
     req = urllib.request.Request(
         API + path, method=method,
-        data=None if body is None else json.dumps(body).encode(),
-        headers={"Authorization": "Bearer " + token, "content-type": "application/json",
-                 "user-agent": "foremand-claude-hook"})
+        data=None if body is None else json.dumps(body).encode(), headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read() or b"{}")  # 204: no body, so {}
 
@@ -210,6 +224,11 @@ def start(event: dict) -> None:
             context("Foremand hooks off: log in")
         return
     token, me = read(d, "token"), read(d, "inbox")
+    if token and not me and runtime():
+        # D-0139 addendum 2: a login with no inbox makes no other hook call,
+        # so it states its runtime here, once per session. No output.
+        call(token, "GET", "/auth/me")
+        return
     if not (token and me):
         return
     got = call(token, "GET", f"/inbox/{me}/messages?unread=1&limit=200")

@@ -17,7 +17,7 @@ out: a session sends by DirMail delivery to the relay's own mailbox,
      server. Other mail goes from the relay inbox; the file moves to cur/.
 
 Config: ~/.foremand/relay.json {"login": LOGIN-DIR, "dirmail": DIRMAIL-DIR}.
-LOGIN-DIR holds the files token and inbox (agents.md, login step 5).
+LOGIN-DIR holds the files token and inbox (agents.md, login step 6).
 flock on DIRMAIL/.relay.lock keeps one relay per machine. It never prints the
 token. Log: ~/.foremand/relay.log.
 """
